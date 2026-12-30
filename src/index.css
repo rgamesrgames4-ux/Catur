@@ -1,0 +1,87 @@
+@import "tailwindcss";
+
+@layer base {
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    background-color: #161a22;
+    color: #f2ece1;
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    user-select: none;
+    -webkit-font-smoothing: antialiased;
+  }
+}
+
+.font-display {
+  font-family: 'Cinzel', Georgia, 'Times New Roman', serif;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Custom tactile brass knob for the 5-level difficulty slider */
+.chess-range {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 28px;
+  background: transparent;
+  cursor: pointer;
+  margin: 0;
+  padding: 0;
+}
+
+.chess-range:focus-visible {
+  outline: 2px solid #d4af63;
+  outline-offset: 4px;
+  border-radius: 6px;
+}
+
+.chess-range::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 999px;
+  background: transparent;
+}
+
+.chess-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 22px;
+  height: 22px;
+  margin-top: -8px;
+  border-radius: 50%;
+  background: #f4ebd8;
+  border: 2.5px solid var(--slider-accent, #d4af63);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1), border-color 160ms ease;
+}
+
+.chess-range:hover::-webkit-slider-thumb {
+  transform: scale(1.12);
+}
+
+.chess-range:active::-webkit-slider-thumb {
+  transform: scale(1.04);
+}
+
+.chess-range::-moz-range-track {
+  height: 6px;
+  border-radius: 999px;
+  background: transparent;
+}
+
+.chess-range::-moz-range-thumb {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #f4ebd8;
+  border: 2.5px solid var(--slider-accent, #d4af63);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1), border-color 160ms ease;
+}
