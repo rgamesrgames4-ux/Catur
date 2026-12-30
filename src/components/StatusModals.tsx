@@ -1,13 +1,36 @@
 import React from 'react';
-import { Color, DifficultyConfig, GameStatus } from '../game/types';
+import { Color, DifficultyConfig, GameMode, GameStatus } from '../game/types';
 
 interface PauseModalProps {
+  gameMode: GameMode;
   onResume: () => void;
+  onSelectMode: (mode: GameMode) => void;
   onRestart: () => void;
   onTitle: () => void;
 }
 
-export const PauseModal: React.FC<PauseModalProps> = ({ onResume, onRestart, onTitle }) => {
+const MODE_LABELS: Record<GameMode, string> = {
+  classic: 'Bermain',
+  tutorial: 'Tutorial',
+  practice: 'Latihan',
+};
+
+const MODE_BADGES: Record<GameMode, { label: string; color: string }> = {
+  classic: { label: 'Layar Bermain', color: '#d4af63' },
+  tutorial: { label: 'Layar Tutorial', color: '#52c4a0' },
+  practice: { label: 'Layar Latihan', color: '#6ba8e5' },
+};
+
+export const PauseModal: React.FC<PauseModalProps> = ({
+  gameMode,
+  onResume,
+  onSelectMode,
+  onRestart,
+  onTitle,
+}) => {
+  const badge = MODE_BADGES[gameMode];
+  const otherModes = (['classic', 'tutorial', 'practice'] as GameMode[]).filter((m) => m !== gameMode);
+
   return (
     <div
       className="fixed inset-0 z-40 flex items-center justify-center bg-[#0d1016]/75 p-4"
@@ -16,7 +39,13 @@ export const PauseModal: React.FC<PauseModalProps> = ({ onResume, onRestart, onT
       aria-labelledby="pause-title"
     >
       <div className="w-full max-w-xs rounded-xl bg-[#1a1f28] border border-[#d4af63]/35 p-6 shadow-2xl text-center">
-        <h2 id="pause-title" className="font-display text-2xl text-[#f2ece1] tracking-wider">
+        <p
+          className="text-[10px] font-semibold uppercase tracking-[0.2em]"
+          style={{ color: badge.color }}
+        >
+          {badge.label}
+        </p>
+        <h2 id="pause-title" className="mt-1 font-display text-2xl text-[#f2ece1] tracking-wider">
           Jeda
         </h2>
         <div className="mt-6 flex flex-col gap-2.5">
@@ -27,6 +56,22 @@ export const PauseModal: React.FC<PauseModalProps> = ({ onResume, onRestart, onT
           >
             Lanjutkan
           </button>
+          {otherModes.map((mode) => (
+            <button
+              key={mode}
+              type="button"
+              onClick={() => onSelectMode(mode)}
+              className={`w-full rounded-lg border py-2 text-sm font-medium transition-colors cursor-pointer ${
+                mode === 'tutorial'
+                  ? 'bg-[#1d2d2a] border-[#52c4a0]/45 text-[#d9f3ea] hover:border-[#52c4a0]'
+                  : mode === 'practice'
+                    ? 'bg-[#1a2634] border-[#6ba8e5]/45 text-[#d9ecff] hover:border-[#6ba8e5]'
+                    : 'bg-[#2a251b] border-[#d4af63]/45 text-[#f5ecd6] hover:border-[#d4af63]'
+              }`}
+            >
+              Pindah ke {MODE_LABELS[mode]}
+            </button>
+          ))}
           <button
             type="button"
             onClick={onRestart}
@@ -55,6 +100,7 @@ interface GameOverModalProps {
   capturedCount: number;
   durationSec: number;
   difficulty: DifficultyConfig;
+  gameMode: GameMode;
   onPlayAgain: () => void;
   onTitle: () => void;
 }
@@ -73,6 +119,7 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
   capturedCount,
   durationSec,
   difficulty,
+  gameMode,
   onPlayAgain,
   onTitle,
 }) => {
@@ -135,7 +182,7 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
         </div>
 
         <p className="mt-3 text-xs text-[#b8ae99]">
-          Level AI: <span className="font-semibold" style={{ color: difficulty.accentColor }}>{difficulty.label}</span> · ~{difficulty.elo} Elo
+          Mode: <span className="font-semibold text-[#f2ece1]">{MODE_LABELS[gameMode]}</span> · Level AI: <span className="font-semibold" style={{ color: difficulty.accentColor }}>{difficulty.label}</span> · ~{difficulty.elo} Elo
         </p>
 
         <div className="mt-5 flex flex-col gap-2.5">

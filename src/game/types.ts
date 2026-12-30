@@ -186,6 +186,8 @@ export function getDifficultyById(id: DifficultyId): DifficultyConfig {
 
 export type AppPhase = 'title' | 'playing' | 'paused' | 'gameover';
 
+export type GameMode = 'classic' | 'tutorial' | 'practice';
+
 export const PIECE_VALUES: Record<PieceType, number> = {
   p: 1,
   n: 3,
@@ -198,7 +200,7 @@ export const PIECE_VALUES: Record<PieceType, number> = {
 export const PIECE_NAMES_ID: Record<PieceType, string> = {
   p: 'Pion',
   n: 'Kuda',
-  b: 'Gajah',
+  b: 'Luncur',
   r: 'Benteng',
   q: 'Menteri',
   k: 'Raja',

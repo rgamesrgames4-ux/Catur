@@ -1,36 +1,66 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BookOpen,
   ChevronDown,
   ChevronUp,
   Eye,
   Lightbulb,
   List,
   Pause,
+  Play,
   RotateCcw,
   RotateCw,
+  SlidersHorizontal,
+  Swords,
   Undo2,
   Volume2,
   VolumeX,
+  Wrench,
 } from 'lucide-react';
 import { soundSynth } from './audio/soundSynth';
 import { ChessPieceSvg, TitleLockup } from './components/ChessIcons';
 import { DifficultySlider } from './components/DifficultySlider';
+import { MoveExplanationCard } from './components/MoveExplanationCard';
+import { PracticeSetupPanel } from './components/PracticeToolbar';
 import { PromotionModal } from './components/PromotionModal';
 import { GameOverModal, PauseModal } from './components/StatusModals';
 import { findBestMove, SearchResult } from './game/chessAI';
+import { explainMove, MoveExplanation } from './game/moveExplainer';
 import {
   createInitialGameState,
+  generateLegalMovesFromBoard,
   getLegalMovesForSquare,
   getMaterialScore,
   isGameOver,
   makeMove,
+  oppositeColor,
   squareToAlgebraic,
   undoMoves,
 } from './game/chessEngine';
 import {
+  countPieces,
+  createEmptyBoard,
+  createPracticeGameState,
+  createPracticeInitialBoard,
+  createPracticeSnapshot,
+  evaluatePracticeStatus,
+  forceTurnForSide,
+  getMaxPieceId,
+  makePracticeMove,
+  movePieceFreely,
+  placePieceOnBoard,
+  PracticeBoardSnapshot,
+  PracticeBrush,
+  PracticeSubMode,
+  PracticeTool,
+  removePieceFromBoard,
+  resolvePracticeStartTurn,
+} from './game/practiceEngine';
+import {
   AppPhase,
   Color,
   DIFFICULTY_LEVELS,
+  GameMode,
   GameState,
   getDifficultyByIndex,
   Move,
@@ -67,6 +97,14 @@ export default function App() {
     }
     return 'title';
   });
+  const [gameMode, setGameMode] = useState<GameMode>(() => {
+    if (typeof window !== 'undefined') {
+      const m = new URLSearchParams(window.location.search).get('mode');
+      if (m === 'tutorial') return 'tutorial';
+      if (m === 'practice') return 'practice';
+    }
+    return 'classic';
+  });
   const [difficultyIndex, setDifficultyIndex] = useState<number>(1); // Default: Medium
   const [playerColor, setPlayerColor] = useState<Color>('w');
   const [gameState, setGameState] = useState<GameState>(() => createInitialGameState());
@@ -80,9 +118,23 @@ export default function App() {
   const [historyOpen, setHistoryOpen] = useState(false);
   const [cameraPreset, setCameraPreset] = useState<CameraPreset>('3d');
   const [matchDurationSec, setMatchDurationSec] = useState(0);
+  const [activeExplanation, setActiveExplanation] = useState<MoveExplanation | null>(null);
+  const [explanationCollapsed, setExplanationCollapsed] = useState(false);
+  const [moveExplanations, setMoveExplanations] = useState<MoveExplanation[]>([]);
+
+  // Practice (Latihan) custom board editor state
+  const [practiceSubMode, setPracticeSubMode] = useState<PracticeSubMode>('setup');
+  const [practiceTool, setPracticeTool] = useState<PracticeTool>('place');
+  const [practiceBrush, setPracticeBrush] = useState<PracticeBrush>({ color: 'b', type: 'r' });
+  const [practiceStartTurn, setPracticeStartTurn] = useState<Color>('w');
+  const [practiceSnapshot, setPracticeSnapshot] = useState<PracticeBoardSnapshot | null>(null);
+  const [practiceMoveFrom, setPracticeMoveFrom] = useState<Square | null>(null);
+  const [practiceNotice, setPracticeNotice] = useState<string | null>(null);
+  const nextPieceIdRef = useRef<number>(getMaxPieceId(gameState.board) + 1);
 
   // Refs for latest state inside Three.js / keyboard / worker listeners
   const phaseRef = useRef(phase);
+  const gameModeRef = useRef(gameMode);
   const gameStateRef = useRef(gameState);
   const playerColorRef = useRef(playerColor);
   const difficultyRef = useRef(getDifficultyByIndex(difficultyIndex));
@@ -90,8 +142,13 @@ export default function App() {
   const legalMovesRef = useRef(legalMoves);
   const aiThinkingRef = useRef(aiThinking);
   const pendingPromoRef = useRef(pendingPromo);
+  const practiceSubModeRef = useRef(practiceSubMode);
+  const practiceToolRef = useRef(practiceTool);
+  const practiceBrushRef = useRef(practiceBrush);
+  const practiceMoveFromRef = useRef(practiceMoveFrom);
 
   phaseRef.current = phase;
+  gameModeRef.current = gameMode;
   gameStateRef.current = gameState;
   playerColorRef.current = playerColor;
   difficultyRef.current = getDifficultyByIndex(difficultyIndex);
@@ -99,16 +156,28 @@ export default function App() {
   legalMovesRef.current = legalMoves;
   aiThinkingRef.current = aiThinking;
   pendingPromoRef.current = pendingPromo;
+  practiceSubModeRef.current = practiceSubMode;
+  practiceToolRef.current = practiceTool;
+  practiceBrushRef.current = practiceBrush;
+  practiceMoveFromRef.current = practiceMoveFrom;
 
   const currentDifficulty = getDifficultyByIndex(difficultyIndex);
+  const isTutorial = gameMode === 'tutorial';
+  const isPractice = gameMode === 'practice';
+  const totalPieceCount = useMemo(() => countPieces(gameState.board), [gameState.board]);
+  const whitePieceCount = useMemo(() => countPieces(gameState.board, 'w'), [gameState.board]);
+  const blackPieceCount = useMemo(() => countPieces(gameState.board, 'b'), [gameState.board]);
 
   // Mirror state attributes to <body> for clean accessibility & verification
   useEffect(() => {
     document.body.dataset.state = phase;
+    document.body.dataset.mode = gameMode;
+    document.body.dataset.practiceSub = gameMode === 'practice' ? practiceSubMode : '';
+    document.body.dataset.pieceCount = String(totalPieceCount);
     document.body.dataset.difficulty = currentDifficulty.id;
     document.body.dataset.turn = gameState.turn;
     document.body.dataset.moveCount = String(gameState.history.length);
-  }, [phase, currentDifficulty.id, gameState.turn, gameState.history.length]);
+  }, [phase, gameMode, practiceSubMode, totalPieceCount, currentDifficulty.id, gameState.turn, gameState.history.length]);
 
   // Helper to cancel pending AI request
   const cancelAi = useCallback(() => {
@@ -124,10 +193,28 @@ export default function App() {
   const commitMove = useCallback(
     (from: Square, to: Square, promotion?: PieceType) => {
       const current = gameStateRef.current;
-      const result = makeMove(current, { from, to, promotion });
+      const inPractice = gameModeRef.current === 'practice';
+      const result = inPractice
+        ? makePracticeMove(current, { from, to, promotion })
+        : makeMove(current, { from, to, promotion });
       if (!result) return false;
 
       const { nextState, move, captured } = result;
+      const moveKind = current.turn === playerColorRef.current ? 'player' : 'enemy';
+      const explanation = explainMove(current, move, moveKind);
+      setMoveExplanations((prev) => [...prev, explanation]);
+      if (gameModeRef.current === 'tutorial') {
+        if (moveKind === 'enemy') {
+          setActiveExplanation(explanation);
+          setExplanationCollapsed(false);
+        } else {
+          // Clear stale hint card after player finishes their own move
+          setActiveExplanation((prev) => (prev?.kind === 'hint' ? null : prev));
+        }
+      } else {
+        setActiveExplanation(null);
+      }
+
       setGameState(nextState);
       setSelectedSquare(null);
       setLegalMoves([]);
@@ -147,6 +234,42 @@ export default function App() {
         soundSynth.playMove();
       }
 
+      if (inPractice) {
+        if (nextState.status === 'check') {
+          soundSynth.playCheck();
+          setPracticeNotice('Skak!');
+        } else if (nextState.status === 'checkmate') {
+          if (nextState.winner === playerColorRef.current) {
+            soundSynth.playVictory();
+          } else {
+            soundSynth.playDefeat();
+          }
+          setPracticeNotice('Skakmat! Tekan Ulang Posisi atau Atur Posisi.');
+        } else {
+          const nextMoves = generateLegalMovesFromBoard(
+            nextState.board,
+            nextState.turn,
+            nextState.castling,
+            nextState.enPassantSquare,
+          );
+          const aiColor = oppositeColor(playerColorRef.current);
+          const aiMoves = generateLegalMovesFromBoard(
+            nextState.board,
+            aiColor,
+            nextState.castling,
+            nextState.enPassantSquare,
+          );
+          if (nextState.turn === playerColorRef.current && nextMoves.length === 0 && aiMoves.length > 0) {
+            setPracticeNotice('AI sudah jalan · Tambah bidak Anda atau tekan AI Jalan.');
+          } else if (nextState.turn === aiColor && aiMoves.length === 0) {
+            setPracticeNotice('Bidak AI tidak punya langkah lagi.');
+          } else {
+            setPracticeNotice(null);
+          }
+        }
+        return true;
+      }
+
       if (nextState.status === 'check') {
         soundSynth.playCheck();
       } else if (isGameOver(nextState)) {
@@ -161,7 +284,7 @@ export default function App() {
         }
         // Brief beat so final move finishes visually before showing modal
         window.setTimeout(() => {
-          if (isGameOver(gameStateRef.current)) {
+          if (isGameOver(gameStateRef.current) && gameModeRef.current !== 'practice') {
             setPhase('gameover');
             sceneRef.current?.setPhase('gameover');
           }
@@ -176,8 +299,22 @@ export default function App() {
   // Request AI move via Web Worker (or fallback)
   const triggerAiMove = useCallback(
     (state: GameState) => {
-      if (phaseRef.current !== 'playing' || isGameOver(state)) return;
+      if (phaseRef.current !== 'playing') return;
+      if (gameModeRef.current === 'practice' && practiceSubModeRef.current !== 'play') return;
+      if (gameModeRef.current !== 'practice' && isGameOver(state)) return;
+      if (state.status === 'checkmate' || state.status === 'stalemate') return;
       if (state.turn === playerColorRef.current) return;
+
+      const aiMoves = generateLegalMovesFromBoard(
+        state.board,
+        state.turn,
+        state.castling,
+        state.enPassantSquare,
+      );
+      if (aiMoves.length === 0) {
+        setAiThinking(false);
+        return;
+      }
 
       const reqId = ++aiReqIdRef.current;
       setAiThinking(true);
@@ -188,20 +325,22 @@ export default function App() {
         turn: state.turn,
         castling: state.castling,
         enPassantSquare: state.enPassantSquare,
-        uciHistory: toUciHistory(state),
-        difficulty: diff,
+        uciHistory: gameModeRef.current === 'practice' ? [] : toUciHistory(state),
+        difficulty: gameModeRef.current === 'practice' ? { ...diff, useOpeningBook: false } : diff,
       };
 
       // Add a tiny natural thinking pause so Easy/Medium don't teleport instantaneously
-      const minDelay = diff.index === 0 ? 380 : diff.index === 1 ? 420 : 320;
+      const minDelay = diff.index === 0 ? 340 : diff.index === 1 ? 380 : 280;
       const startTime = Date.now();
 
       const applyResult = (res: SearchResult) => {
         if (reqId !== aiReqIdRef.current || phaseRef.current !== 'playing') return;
+        if (gameModeRef.current === 'practice' && practiceSubModeRef.current !== 'play') return;
         const waited = Date.now() - startTime;
         const remain = Math.max(0, minDelay - waited);
         aiTimeoutRef.current = window.setTimeout(() => {
           if (reqId !== aiReqIdRef.current || phaseRef.current !== 'playing') return;
+          if (gameModeRef.current === 'practice' && practiceSubModeRef.current !== 'play') return;
           setAiThinking(false);
           if (res.move) {
             commitMove(res.move.from, res.move.to, res.move.promotion);
@@ -227,12 +366,16 @@ export default function App() {
     [commitMove],
   );
 
-  // Trigger AI whenever it becomes AI's turn in 'playing'
+  // Trigger AI whenever it becomes AI's turn in 'playing' (and in Practice 'play' sub-mode)
   useEffect(() => {
-    if (phase === 'playing' && !isGameOver(gameState) && gameState.turn !== playerColor) {
+    if (phase !== 'playing') return;
+    if (gameMode === 'practice' && practiceSubMode !== 'play') return;
+    if (gameMode !== 'practice' && isGameOver(gameState)) return;
+    if (gameState.status === 'checkmate' || gameState.status === 'stalemate') return;
+    if (gameState.turn !== playerColor) {
       triggerAiMove(gameState);
     }
-  }, [phase, gameState, playerColor, triggerAiMove]);
+  }, [phase, gameMode, practiceSubMode, gameState, playerColor, triggerAiMove]);
 
   // Square click handler shared with Three.js raycaster
   const handleSquareClick = useCallback(
@@ -241,11 +384,61 @@ export default function App() {
       if (pendingPromoRef.current) return;
       if (aiThinkingRef.current) return;
 
-      const state = gameStateRef.current;
-      if (isGameOver(state)) return;
-      if (state.turn !== playerColorRef.current) return;
-
       soundSynth.unlock();
+
+      // Free-setup board editing in Latihan (Practice) setup mode
+      if (gameModeRef.current === 'practice' && practiceSubModeRef.current === 'setup') {
+        const current = gameStateRef.current;
+        const tool = practiceToolRef.current;
+        if (tool === 'erase') {
+          const nextBoard = removePieceFromBoard(current.board, sq);
+          const nextState = createPracticeGameState(nextBoard, current.turn);
+          setGameState(nextState);
+          setPracticeMoveFrom(null);
+          sceneRef.current?.setSelection(null, []);
+          sceneRef.current?.syncGameState(nextState);
+          soundSynth.playSelect();
+          return;
+        }
+        if (tool === 'move') {
+          const fromSq = practiceMoveFromRef.current;
+          if (fromSq === null) {
+            if (current.board[sq]) {
+              setPracticeMoveFrom(sq);
+              sceneRef.current?.setSelection(sq, []);
+              soundSynth.playSelect();
+            }
+          } else if (fromSq === sq) {
+            setPracticeMoveFrom(null);
+            sceneRef.current?.setSelection(null, []);
+          } else {
+            const nextBoard = movePieceFreely(current.board, fromSq, sq);
+            const nextState = createPracticeGameState(nextBoard, current.turn);
+            setGameState(nextState);
+            setPracticeMoveFrom(null);
+            sceneRef.current?.setSelection(null, []);
+            sceneRef.current?.syncGameState(nextState);
+            soundSynth.playMove();
+          }
+          return;
+        }
+        // tool === 'place'
+        const brush = practiceBrushRef.current;
+        const placed = placePieceOnBoard(current.board, sq, brush.type, brush.color, nextPieceIdRef.current);
+        nextPieceIdRef.current = placed.nextId;
+        const nextState = createPracticeGameState(placed.board, current.turn);
+        setGameState(nextState);
+        setPracticeMoveFrom(null);
+        sceneRef.current?.setSelection(sq, []);
+        sceneRef.current?.syncGameState(nextState);
+        soundSynth.playMove();
+        return;
+      }
+
+      const state = gameStateRef.current;
+      if (gameModeRef.current !== 'practice' && isGameOver(state)) return;
+      if (state.status === 'checkmate' || state.status === 'stalemate') return;
+      if (state.turn !== playerColorRef.current) return;
 
       const currentSel = selectedRef.current;
       const currentLegal = legalMovesRef.current;
@@ -318,10 +511,11 @@ export default function App() {
 
   // Actions
   const startNewGame = useCallback(
-    (side: Color = playerColorRef.current) => {
+    (side: Color = playerColorRef.current, targetMode: GameMode = gameModeRef.current) => {
       soundSynth.unlock();
       cancelAi();
       const fresh = createInitialGameState();
+      nextPieceIdRef.current = getMaxPieceId(fresh.board) + 1;
       gameStartMsRef.current = Date.now();
       setPlayerColor(side);
       setGameState(fresh);
@@ -329,6 +523,16 @@ export default function App() {
       setLegalMoves([]);
       setPendingPromo(null);
       setMatchDurationSec(0);
+      setActiveExplanation(null);
+      setExplanationCollapsed(false);
+      setMoveExplanations([]);
+      setPracticeSubMode('setup');
+      setPracticeStartTurn(side);
+      setPracticeMoveFrom(null);
+      setPracticeNotice(null);
+      setPracticeSnapshot(
+        targetMode === 'practice' ? createPracticeSnapshot(fresh.board, side, side) : null,
+      );
       setPhase('playing');
       sceneRef.current?.setSelection(null, []);
       sceneRef.current?.setHintMove(null);
@@ -342,6 +546,151 @@ export default function App() {
     [cancelAi],
   );
 
+  // Practice-specific actions
+  const handlePracticeClear = useCallback(() => {
+    cancelAi();
+    const emptyState = createPracticeGameState(createEmptyBoard(), practiceStartTurn);
+    setGameState(emptyState);
+    setPracticeMoveFrom(null);
+    setSelectedSquare(null);
+    setLegalMoves([]);
+    setPracticeNotice(null);
+    sceneRef.current?.setSelection(null, []);
+    sceneRef.current?.syncGameState(emptyState);
+    soundSynth.playSelect();
+  }, [cancelAi, practiceStartTurn]);
+
+  const handlePracticeResetStandard = useCallback(() => {
+    cancelAi();
+    const stdBoard = createPracticeInitialBoard();
+    nextPieceIdRef.current = getMaxPieceId(stdBoard) + 1;
+    const nextState = createPracticeGameState(stdBoard, practiceStartTurn);
+    setGameState(nextState);
+    setPracticeMoveFrom(null);
+    setSelectedSquare(null);
+    setLegalMoves([]);
+    setPracticeNotice(null);
+    sceneRef.current?.setSelection(null, []);
+    sceneRef.current?.syncGameState(nextState);
+    soundSynth.playSelect();
+  }, [cancelAi, practiceStartTurn]);
+
+  const handlePracticePlayerColor = useCallback((side: Color) => {
+    setPlayerColor(side);
+    setPracticeStartTurn(side);
+    sceneRef.current?.setPlayerSide(side, true);
+    soundSynth.playSelect();
+  }, []);
+
+  const handlePracticeStartTurn = useCallback((turn: Color) => {
+    setPracticeStartTurn(turn);
+    setGameState((prev) => createPracticeGameState(prev.board, turn));
+    soundSynth.playSelect();
+  }, []);
+
+  const handleStartPractice = useCallback(() => {
+    const current = gameStateRef.current;
+    if (countPieces(current.board) === 0) return;
+    soundSynth.unlock();
+    cancelAi();
+    const side = playerColorRef.current;
+    const aiColor = oppositeColor(side);
+    const snap = createPracticeSnapshot(current.board, practiceStartTurn, side);
+    setPracticeSnapshot(snap);
+
+    const resolvedTurn = resolvePracticeStartTurn(current.board, practiceStartTurn, side);
+    const nextState = createPracticeGameState(current.board, resolvedTurn);
+
+    setGameState(nextState);
+    setSelectedSquare(null);
+    setLegalMoves([]);
+    setPracticeMoveFrom(null);
+    setPendingPromo(null);
+    setPracticeSubMode('play');
+    if (resolvedTurn === aiColor && countPieces(current.board, side) === 0) {
+      setPracticeNotice('Bidak Anda kosong — AI langsung jalan.');
+    } else if (nextState.status === 'checkmate') {
+      setPracticeNotice('Posisi ini sudah skakmat. Ubah posisi di Atur Posisi.');
+    } else {
+      setPracticeNotice(null);
+    }
+
+    sceneRef.current?.setSelection(null, []);
+    sceneRef.current?.setHintMove(null);
+    sceneRef.current?.setPlayerSide(side, true);
+    sceneRef.current?.syncGameState(nextState);
+    soundSynth.playSelect();
+  }, [cancelAi, practiceStartTurn]);
+
+  const handleEnterPracticeSetup = useCallback(() => {
+    cancelAi();
+    const current = gameStateRef.current;
+    const editState = createPracticeGameState(current.board, practiceStartTurn);
+    nextPieceIdRef.current = getMaxPieceId(editState.board) + 1;
+    setGameState(editState);
+    setSelectedSquare(null);
+    setLegalMoves([]);
+    setPracticeMoveFrom(null);
+    setPendingPromo(null);
+    setPracticeNotice(null);
+    setPracticeSubMode('setup');
+    sceneRef.current?.setSelection(null, []);
+    sceneRef.current?.setHintMove(null);
+    sceneRef.current?.syncGameState(editState);
+    soundSynth.playSelect();
+  }, [cancelAi, practiceStartTurn]);
+
+  const handleReplayPracticeSnapshot = useCallback(() => {
+    if (!practiceSnapshot) {
+      handleEnterPracticeSetup();
+      return;
+    }
+    cancelAi();
+    const resolvedTurn = resolvePracticeStartTurn(
+      practiceSnapshot.board,
+      practiceSnapshot.turn,
+      practiceSnapshot.playerColor,
+    );
+    const restored = createPracticeGameState(practiceSnapshot.board, resolvedTurn);
+    nextPieceIdRef.current = getMaxPieceId(restored.board) + 1;
+    setPlayerColor(practiceSnapshot.playerColor);
+    setPracticeStartTurn(practiceSnapshot.turn);
+    setGameState(restored);
+    setSelectedSquare(null);
+    setLegalMoves([]);
+    setPendingPromo(null);
+    setPracticeMoveFrom(null);
+    setPracticeNotice(null);
+    setPracticeSubMode('play');
+    sceneRef.current?.setSelection(null, []);
+    sceneRef.current?.setHintMove(null);
+    sceneRef.current?.setPlayerSide(practiceSnapshot.playerColor, true);
+    sceneRef.current?.syncGameState(restored);
+    soundSynth.playSelect();
+  }, [cancelAi, practiceSnapshot, handleEnterPracticeSetup]);
+
+  const handleForceAiMove = useCallback(() => {
+    const current = gameStateRef.current;
+    if (gameModeRef.current !== 'practice' || practiceSubModeRef.current !== 'play') return;
+    const aiColor = oppositeColor(playerColorRef.current);
+    const aiMoves = generateLegalMovesFromBoard(
+      current.board,
+      aiColor,
+      current.castling,
+      current.enPassantSquare,
+    );
+    if (aiMoves.length === 0) {
+      setPracticeNotice('Tidak ada bidak AI yang bisa melangkah.');
+      return;
+    }
+    soundSynth.unlock();
+    cancelAi();
+    setPracticeNotice(null);
+    const forced = forceTurnForSide(current, aiColor);
+    setGameState(forced);
+    triggerAiMove(forced);
+  }, [cancelAi, triggerAiMove]);
+
   const handleUndo = useCallback(() => {
     const state = gameStateRef.current;
     if (state.undoStack.length === 0) return;
@@ -349,7 +698,29 @@ export default function App() {
     // If it's the player's turn and AI already replied, undo both plies
     const steps = state.turn === playerColorRef.current && state.undoStack.length >= 2 ? 2 : 1;
     const prev = undoMoves(state, steps);
+    if (gameModeRef.current === 'practice') {
+      const { status, winner } = evaluatePracticeStatus(
+        prev.board,
+        prev.turn,
+        prev.castling,
+        prev.enPassantSquare,
+      );
+      prev.status = status;
+      prev.winner = winner;
+      setPracticeNotice(null);
+    }
     setGameState(prev);
+    setMoveExplanations((old) => {
+      const next = old.slice(0, Math.max(0, prev.history.length));
+      if (gameModeRef.current === 'tutorial') {
+        const lastEnemy = [...next].reverse().find((item) => item.kind === 'enemy') ?? null;
+        setActiveExplanation(lastEnemy);
+      } else {
+        setActiveExplanation(null);
+      }
+      return next;
+    });
+    setExplanationCollapsed(false);
     setSelectedSquare(null);
     setLegalMoves([]);
     setPendingPromo(null);
@@ -361,6 +732,7 @@ export default function App() {
 
   const handleHint = useCallback(() => {
     const state = gameStateRef.current;
+    if (gameModeRef.current !== 'tutorial') return;
     if (phaseRef.current !== 'playing' || isGameOver(state)) return;
     if (state.turn !== playerColorRef.current || hintLoading) return;
     soundSynth.unlock();
@@ -378,6 +750,8 @@ export default function App() {
       setHintLoading(false);
       if (res.move && phaseRef.current === 'playing') {
         sceneRef.current?.setHintMove(res.move);
+        setActiveExplanation(explainMove(state, res.move, 'hint'));
+        setExplanationCollapsed(false);
         soundSynth.playSelect();
       }
     }, 20);
@@ -419,10 +793,17 @@ export default function App() {
   const handleReturnTitle = useCallback(() => {
     cancelAi();
     const fresh = createInitialGameState();
+    nextPieceIdRef.current = getMaxPieceId(fresh.board) + 1;
     setGameState(fresh);
     setSelectedSquare(null);
     setLegalMoves([]);
     setPendingPromo(null);
+    setActiveExplanation(null);
+    setExplanationCollapsed(false);
+    setMoveExplanations([]);
+    setPracticeSubMode('setup');
+    setPracticeMoveFrom(null);
+    setPracticeNotice(null);
     setPhase('title');
     sceneRef.current?.setSelection(null, []);
     sceneRef.current?.setHintMove(null);
@@ -493,17 +874,35 @@ export default function App() {
     return rows;
   }, [gameState.history]);
 
-  const turnLabel = isGameOver(gameState)
-    ? gameState.status === 'checkmate'
-      ? 'Skakmat'
-      : 'Seri'
-    : gameState.status === 'check'
-      ? gameState.turn === playerColor
-        ? 'Skak! Giliran Anda'
-        : 'Skak! AI Berpikir...'
-      : gameState.turn === playerColor
-        ? 'Giliran Anda'
-        : 'AI Berpikir...';
+  const playerPieceCount = playerColor === 'w' ? whitePieceCount : blackPieceCount;
+  const turnLabel =
+    isPractice && practiceSubMode === 'setup'
+      ? 'Atur Posisi Bidak'
+      : isPractice
+        ? gameState.status === 'checkmate'
+          ? 'Skakmat'
+          : gameState.status === 'check'
+            ? gameState.turn === playerColor
+              ? 'Skak! Giliran Anda'
+              : 'Skak! AI Berpikir...'
+            : gameState.turn === playerColor
+              ? playerPieceCount === 0
+                ? 'Bidak Anda Kosong'
+                : 'Giliran Anda'
+              : aiThinking
+                ? 'AI Berpikir...'
+                : 'Giliran AI'
+        : isGameOver(gameState)
+          ? gameState.status === 'checkmate'
+            ? 'Skakmat'
+            : 'Seri'
+          : gameState.status === 'check'
+            ? gameState.turn === playerColor
+              ? 'Skak! Giliran Anda'
+              : 'Skak! AI Berpikir...'
+            : gameState.turn === playerColor
+              ? 'Giliran Anda'
+              : 'AI Berpikir...';
 
   return (
     <div className="relative w-full h-full overflow-hidden bg-[#161a22]">
@@ -520,13 +919,77 @@ export default function App() {
 
           {/* Bottom-anchored start & difficulty slider panel keeping the 3D board unobstructed above */}
           <div className="pointer-events-auto mt-auto w-full max-w-[460px] rounded-xl bg-[#12161d]/93 border border-[#d4af63]/34 px-5 py-4 sm:px-6 sm:py-4.5 shadow-2xl">
+            {/* Distinct Screen Selector: Bermain / Tutorial / Latihan */}
+            <div
+              className="mb-3.5 grid grid-cols-3 gap-1.5 rounded-lg bg-[#1d222c] border border-[#323a48] p-1"
+              role="group"
+              aria-label="Pilih mode permainan"
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  setGameMode('classic');
+                  soundSynth.playSelect();
+                }}
+                aria-pressed={gameMode === 'classic'}
+                className={`flex items-center justify-center gap-1 rounded-md py-2 px-2 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                  gameMode === 'classic'
+                    ? 'bg-[#d4af63] text-[#16120c]'
+                    : 'text-[#c9bfa9] hover:text-[#f2ece1]'
+                }`}
+              >
+                <Swords className="w-3.5 h-3.5" />
+                Bermain
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setGameMode('tutorial');
+                  soundSynth.playSelect();
+                }}
+                aria-pressed={gameMode === 'tutorial'}
+                className={`flex items-center justify-center gap-1 rounded-md py-2 px-2 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                  gameMode === 'tutorial'
+                    ? 'bg-[#52c4a0] text-[#0e1916]'
+                    : 'text-[#c9bfa9] hover:text-[#f2ece1]'
+                }`}
+              >
+                <BookOpen className="w-3.5 h-3.5" />
+                Tutorial
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setGameMode('practice');
+                  soundSynth.playSelect();
+                }}
+                aria-pressed={gameMode === 'practice'}
+                className={`flex items-center justify-center gap-1 rounded-md py-2 px-2 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                  gameMode === 'practice'
+                    ? 'bg-[#6ba8e5] text-[#0e1924]'
+                    : 'text-[#c9bfa9] hover:text-[#f2ece1]'
+                }`}
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5" />
+                Latihan
+              </button>
+            </div>
+
             <DifficultySlider
               value={difficultyIndex}
               onChange={setDifficultyIndex}
               showDescription
             />
 
-            <div className="mt-3.5 flex items-center justify-between gap-3">
+            <p className="mt-2 text-[11px] text-[#b8ae99] text-center">
+              {gameMode === 'tutorial'
+                ? 'Layar Tutorial: penjelasan langkah lawan, incaran berikutnya & tombol Saran.'
+                : gameMode === 'practice'
+                  ? 'Layar Latihan: atur bebas semua bidak Putih & Hitam — AI langsung jalan walau 1, 2, 3 bidak.'
+                  : 'Layar Bermain Asli: pertandingan murni tanpa bantuan & tanpa kartu penjelasan.'}
+            </p>
+
+            <div className="mt-3 flex items-center justify-between gap-3">
               {/* Side selector */}
               <div
                 className="flex items-center rounded-lg bg-[#1d222c] border border-[#323a48] p-0.5 shrink-0"
@@ -581,10 +1044,20 @@ export default function App() {
               <button
                 type="button"
                 data-start="true"
-                onClick={() => startNewGame(playerColor)}
-                className="flex-1 rounded-lg bg-[#d4af63] py-2.5 px-5 text-sm font-semibold text-[#16120c] hover:bg-[#e3c177] active:scale-[0.99] transition-all cursor-pointer whitespace-nowrap"
+                onClick={() => startNewGame(playerColor, gameMode)}
+                className={`flex-1 rounded-lg py-2.5 px-5 text-sm font-semibold active:scale-[0.99] transition-all cursor-pointer whitespace-nowrap ${
+                  gameMode === 'tutorial'
+                    ? 'bg-[#52c4a0] text-[#0e1916] hover:bg-[#6bd4b4]'
+                    : gameMode === 'practice'
+                      ? 'bg-[#6ba8e5] text-[#0e1924] hover:bg-[#82b9ef]'
+                      : 'bg-[#d4af63] text-[#16120c] hover:bg-[#e3c177]'
+                }`}
               >
-                Mulai Bermain
+                {gameMode === 'tutorial'
+                  ? 'Mulai Tutorial'
+                  : gameMode === 'practice'
+                    ? 'Buka Latihan'
+                    : 'Mulai Bermain'}
               </button>
             </div>
           </div>
@@ -602,6 +1075,8 @@ export default function App() {
       {/* PLAYING / PAUSED HUD (zero backdrop-filter over active WebGL canvas) */}
       {phase !== 'title' && (
         <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between px-3 sm:px-4 hud-safe-top hud-safe-bottom">
+          {/* Top Zone: Status Row + Live Move Explanation Card */}
+          <div className="flex flex-col w-full">
           {/* Top Perimeter Row */}
           <div className="flex items-start justify-between gap-2">
             {/* Top-Left Compact Turn & Material Cluster */}
@@ -634,6 +1109,20 @@ export default function App() {
                   <span style={{ color: currentDifficulty.accentColor }}>
                     {currentDifficulty.label}
                   </span>
+                  {isTutorial && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-semibold text-[#52c4a0]">Tutorial</span>
+                    </>
+                  )}
+                  {isPractice && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-semibold text-[#6ba8e5]">
+                        Latihan{practiceSubMode === 'setup' ? ' · Atur' : ''}
+                      </span>
+                    </>
+                  )}
                 </div>
               </div>
             </div>
@@ -703,15 +1192,39 @@ export default function App() {
                 tabIndex={-1}
                 onClick={(e) => {
                   e.currentTarget.blur();
-                  startNewGame(playerColor);
+                  if (isPractice) {
+                    if (practiceSubMode === 'setup') handlePracticeResetStandard();
+                    else handleReplayPracticeSnapshot();
+                  } else {
+                    startNewGame(playerColor);
+                  }
                 }}
-                aria-label="Mulai ulang permainan [R]"
-                title="Ulang [R]"
+                aria-label={
+                  isPractice
+                    ? practiceSubMode === 'setup'
+                      ? 'Kembalikan posisi standar'
+                      : 'Ulang posisi latihan'
+                    : 'Mulai ulang permainan [R]'
+                }
+                title={isPractice ? 'Ulang posisi latihan' : 'Ulang [R]'}
                 className="flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-lg bg-[#12161d]/92 border border-[#d4af63]/28 text-[#e5dcc9] hover:border-[#d4af63]/65 transition-colors cursor-pointer"
               >
                 <RotateCcw className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
               </button>
             </div>
+          </div>
+
+          {/* Live Enemy Move & Hint Explanation Card (Tutorial Screen ONLY) */}
+          {isTutorial && activeExplanation && (
+            <div className="flex justify-center sm:justify-start">
+              <MoveExplanationCard
+                explanation={activeExplanation}
+                collapsed={explanationCollapsed}
+                onToggleCollapse={() => setExplanationCollapsed((prev) => !prev)}
+                onClose={() => setActiveExplanation(null)}
+              />
+            </div>
+          )}
           </div>
 
           {/* Optional compact move history drawer (closed by default so board is unobstructed) */}
@@ -732,94 +1245,209 @@ export default function App() {
                 <p className="text-[11px] text-[#8e8575]">Belum ada langkah.</p>
               ) : (
                 <div className="flex flex-col gap-0.5 text-xs tabular-nums">
-                  {moveRows.map((row) => (
-                    <div key={row.num} className="grid grid-cols-[26px_1fr_1fr] gap-1 py-0.5">
-                      <span className="text-[#8a8272]">{row.num}.</span>
-                      <span className="text-[#f2ece1] font-medium">{row.w}</span>
-                      <span className="text-[#c9bfa9]">{row.b ?? ''}</span>
-                    </div>
-                  ))}
+                  {moveRows.map((row, idx) => {
+                    const whiteExp = moveExplanations[idx * 2];
+                    const blackExp = moveExplanations[idx * 2 + 1];
+                    return (
+                      <div key={row.num} className="grid grid-cols-[26px_1fr_1fr] gap-1 py-0.5">
+                        <span className="text-[#8a8272]">{row.num}.</span>
+                        {isTutorial ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (whiteExp) {
+                                setActiveExplanation(whiteExp);
+                                setExplanationCollapsed(false);
+                              }
+                            }}
+                            className="text-left text-[#f2ece1] font-medium hover:text-[#d4af63] transition-colors cursor-pointer"
+                            title="Lihat penjelasan langkah"
+                          >
+                            {row.w}
+                          </button>
+                        ) : (
+                          <span className="text-[#f2ece1] font-medium">{row.w}</span>
+                        )}
+                        {row.b ? (
+                          isTutorial ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (blackExp) {
+                                  setActiveExplanation(blackExp);
+                                  setExplanationCollapsed(false);
+                                }
+                              }}
+                              className="text-left text-[#c9bfa9] hover:text-[#d4af63] transition-colors cursor-pointer"
+                              title="Lihat penjelasan langkah"
+                            >
+                              {row.b}
+                            </button>
+                          ) : (
+                            <span className="text-[#c9bfa9]">{row.b}</span>
+                          )
+                        ) : (
+                          <span />
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               )}
             </aside>
           )}
 
-          {/* Bottom-Center Collapsible Control Dock with the 5-level Difficulty Slider */}
+          {/* Bottom Zone: Practice Setup Editor OR Collapsible Control Dock */}
           <div className="flex flex-col items-center w-full">
-            <button
-              type="button"
-              onClick={() => setDockOpen((prev) => !prev)}
-              aria-expanded={dockOpen}
-              className="pointer-events-auto mb-1 flex items-center gap-1 rounded-t-md rounded-b-sm bg-[#141820]/90 border border-[#d4af63]/28 px-3 py-1 text-[11px] font-medium text-[#d6ccb8] hover:text-[#f2ece1] hover:border-[#d4af63]/55 transition-colors cursor-pointer"
-            >
-              {dockOpen ? (
-                <>
-                  <ChevronDown className="w-3.5 h-3.5" />
-                  Sembunyikan Kontrol
-                </>
-              ) : (
-                <>
-                  <ChevronUp className="w-3.5 h-3.5" />
-                  Level AI: <span style={{ color: currentDifficulty.accentColor }}>{currentDifficulty.label}</span>
-                </>
-              )}
-            </button>
-
-            <div
-              className={`pointer-events-auto w-full max-w-[780px] rounded-xl bg-[#141820]/92 border border-[#d4af63]/30 px-4 py-2.5 sm:px-5 sm:py-3 shadow-2xl transition-all duration-200 ${
-                dockOpen
-                  ? 'opacity-100 translate-y-0'
-                  : 'opacity-0 translate-y-6 pointer-events-none hidden'
-              }`}
-            >
-              <div className="flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-5">
-                {/* Primary Difficulty Slider with graduated Easy-Medium-Hard-Expert-Advance line above knob */}
-                <div className="flex-1 min-w-0">
-                  <DifficultySlider
-                    value={difficultyIndex}
-                    onChange={setDifficultyIndex}
-                    compact
-                  />
-                </div>
-
-                {/* Compact divider */}
-                <div className="hidden sm:block w-px h-12 bg-[#323a48]" aria-hidden="true" />
-
-                {/* Compact secondary actions */}
-                <div className="flex items-center justify-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    onClick={handleHint}
-                    disabled={hintLoading || aiThinking || isGameOver(gameState) || gameState.turn !== playerColor}
-                    className="flex items-center gap-1.5 rounded-lg bg-[#1f2530] border border-[#343d4d] px-3 py-2 text-xs font-medium text-[#e5dcc9] hover:border-[#d4af63]/65 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer whitespace-nowrap"
-                  >
-                    <Lightbulb className="w-3.5 h-3.5 text-[#52c4a0]" />
-                    Saran
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleFlipBoard}
-                    className="flex items-center gap-1.5 rounded-lg bg-[#1f2530] border border-[#343d4d] px-3 py-2 text-xs font-medium text-[#e5dcc9] hover:border-[#d4af63]/65 transition-colors cursor-pointer whitespace-nowrap"
-                  >
-                    <RotateCw className="w-3.5 h-3.5 text-[#d4af63]" />
-                    Putar
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setHistoryOpen((prev) => !prev)}
-                    aria-pressed={historyOpen}
-                    className={`flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                      historyOpen
-                        ? 'bg-[#2a313e] border-[#d4af63]/70 text-[#f2ece1]'
-                        : 'bg-[#1f2530] border-[#343d4d] text-[#e5dcc9] hover:border-[#d4af63]/65'
-                    }`}
-                  >
-                    <List className="w-3.5 h-3.5 text-[#d4af63]" />
-                    Langkah
-                  </button>
-                </div>
+            {isPractice && practiceSubMode === 'play' && practiceNotice && (
+              <div
+                role="status"
+                className="pointer-events-auto mb-1.5 rounded-lg bg-[#15202e]/95 border border-[#6ba8e5]/50 px-3 py-1.5 text-[11px] sm:text-xs font-medium text-[#dcedff] shadow-lg text-center"
+              >
+                {practiceNotice}
               </div>
-            </div>
+            )}
+
+            {isPractice && practiceSubMode === 'setup' ? (
+              <PracticeSetupPanel
+                tool={practiceTool}
+                brush={practiceBrush}
+                playerColor={playerColor}
+                startTurn={practiceStartTurn}
+                totalPieces={totalPieceCount}
+                whiteCount={whitePieceCount}
+                blackCount={blackPieceCount}
+                selectedMoveFromAlg={practiceMoveFrom !== null ? squareToAlgebraic(practiceMoveFrom) : null}
+                onSelectTool={(t) => {
+                  setPracticeTool(t);
+                  setPracticeMoveFrom(null);
+                  sceneRef.current?.setSelection(null, []);
+                  soundSynth.playSelect();
+                }}
+                onSelectBrush={(b) => {
+                  setPracticeBrush(b);
+                  setPracticeTool('place');
+                  setPracticeMoveFrom(null);
+                  sceneRef.current?.setSelection(null, []);
+                  soundSynth.playSelect();
+                }}
+                onPlayerColorChange={handlePracticePlayerColor}
+                onStartTurnChange={handlePracticeStartTurn}
+                onClearBoard={handlePracticeClear}
+                onResetStandard={handlePracticeResetStandard}
+                onStartPractice={handleStartPractice}
+              />
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setDockOpen((prev) => !prev)}
+                  aria-expanded={dockOpen}
+                  className="pointer-events-auto mb-1 flex items-center gap-1 rounded-t-md rounded-b-sm bg-[#141820]/90 border border-[#d4af63]/28 px-3 py-1 text-[11px] font-medium text-[#d6ccb8] hover:text-[#f2ece1] hover:border-[#d4af63]/55 transition-colors cursor-pointer"
+                >
+                  {dockOpen ? (
+                    <>
+                      <ChevronDown className="w-3.5 h-3.5" />
+                      Sembunyikan Kontrol
+                    </>
+                  ) : (
+                    <>
+                      <ChevronUp className="w-3.5 h-3.5" />
+                      Level AI: <span style={{ color: currentDifficulty.accentColor }}>{currentDifficulty.label}</span>
+                    </>
+                  )}
+                </button>
+
+                <div
+                  className={`pointer-events-auto w-full max-w-[780px] rounded-xl bg-[#141820]/92 border border-[#d4af63]/30 px-4 py-2.5 sm:px-5 sm:py-3 shadow-2xl transition-all duration-200 ${
+                    dockOpen
+                      ? 'opacity-100 translate-y-0'
+                      : 'opacity-0 translate-y-6 pointer-events-none hidden'
+                  }`}
+                >
+                  <div className="flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-5">
+                    {/* Primary Difficulty Slider with graduated Easy-Medium-Hard-Expert-Advance line above knob */}
+                    <div className="flex-1 min-w-0">
+                      <DifficultySlider
+                        value={difficultyIndex}
+                        onChange={setDifficultyIndex}
+                        compact
+                      />
+                    </div>
+
+                    {/* Compact divider */}
+                    <div className="hidden sm:block w-px h-12 bg-[#323a48]" aria-hidden="true" />
+
+                    {/* Compact secondary actions */}
+                    <div className="flex flex-wrap items-center justify-center gap-1.5 shrink-0">
+                      {isPractice && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={handleEnterPracticeSetup}
+                            className="flex items-center gap-1.5 rounded-lg bg-[#1a2634] border border-[#6ba8e5]/45 px-2.5 sm:px-3 py-2 text-xs font-medium text-[#dcedff] hover:border-[#6ba8e5] transition-colors cursor-pointer whitespace-nowrap"
+                          >
+                            <Wrench className="w-3.5 h-3.5 text-[#6ba8e5]" />
+                            Atur Posisi
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleReplayPracticeSnapshot}
+                            className="flex items-center gap-1.5 rounded-lg bg-[#1f2530] border border-[#343d4d] px-2.5 sm:px-3 py-2 text-xs font-medium text-[#e5dcc9] hover:border-[#6ba8e5]/70 transition-colors cursor-pointer whitespace-nowrap"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5 text-[#6ba8e5]" />
+                            Ulang Posisi
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleForceAiMove}
+                            disabled={aiThinking}
+                            className="flex items-center gap-1.5 rounded-lg bg-[#1f2d27] border border-[#5ea878]/50 px-2.5 sm:px-3 py-2 text-xs font-medium text-[#dcf2e4] hover:border-[#5ea878] disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer whitespace-nowrap"
+                          >
+                            <Play className="w-3.5 h-3.5 text-[#5ea878]" />
+                            AI Jalan
+                          </button>
+                        </>
+                      )}
+                      {isTutorial && (
+                        <button
+                          type="button"
+                          onClick={handleHint}
+                          disabled={hintLoading || aiThinking || isGameOver(gameState) || gameState.turn !== playerColor}
+                          className="flex items-center gap-1.5 rounded-lg bg-[#1f2530] border border-[#52c4a0]/45 px-3 py-2 text-xs font-medium text-[#e5dcc9] hover:border-[#52c4a0] disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer whitespace-nowrap"
+                        >
+                          <Lightbulb className="w-3.5 h-3.5 text-[#52c4a0]" />
+                          Saran
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={handleFlipBoard}
+                        className="flex items-center gap-1.5 rounded-lg bg-[#1f2530] border border-[#343d4d] px-2.5 sm:px-3 py-2 text-xs font-medium text-[#e5dcc9] hover:border-[#d4af63]/65 transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        <RotateCw className="w-3.5 h-3.5 text-[#d4af63]" />
+                        Putar
+                      </button>
+                      {!isPractice && (
+                        <button
+                          type="button"
+                          onClick={() => setHistoryOpen((prev) => !prev)}
+                          aria-pressed={historyOpen}
+                          className={`flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                            historyOpen
+                              ? 'bg-[#2a313e] border-[#d4af63]/70 text-[#f2ece1]'
+                              : 'bg-[#1f2530] border-[#343d4d] text-[#e5dcc9] hover:border-[#d4af63]/65'
+                          }`}
+                        >
+                          <List className="w-3.5 h-3.5 text-[#d4af63]" />
+                          Langkah
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </>
+            )}
           </div>
         </div>
       )}
@@ -841,8 +1469,46 @@ export default function App() {
       {/* Pause Modal */}
       {phase === 'paused' && (
         <PauseModal
+          gameMode={gameMode}
           onResume={handlePauseToggle}
-          onRestart={() => startNewGame(playerColor)}
+          onSelectMode={(nextMode) => {
+            setGameMode(nextMode);
+            sceneRef.current?.setHintMove(null);
+            setPracticeNotice(null);
+            if (nextMode === 'practice') {
+              const editState = createPracticeGameState(gameStateRef.current.board, playerColorRef.current);
+              nextPieceIdRef.current = getMaxPieceId(editState.board) + 1;
+              setGameState(editState);
+              setPracticeStartTurn(playerColorRef.current);
+              setPracticeSubMode('setup');
+              setActiveExplanation(null);
+              sceneRef.current?.setSelection(null, []);
+              sceneRef.current?.syncGameState(editState);
+            } else if (nextMode === 'classic') {
+              setActiveExplanation(null);
+            } else {
+              const lastEnemy = [...moveExplanations].reverse().find((item) => item.kind === 'enemy') ?? null;
+              setActiveExplanation(lastEnemy);
+              setExplanationCollapsed(false);
+            }
+            setPhase('playing');
+            sceneRef.current?.setPhase('playing');
+          }}
+          onRestart={() => {
+            if (isPractice) {
+              if (practiceSubMode === 'setup') {
+                handlePracticeResetStandard();
+                setPhase('playing');
+                sceneRef.current?.setPhase('playing');
+              } else {
+                handleReplayPracticeSnapshot();
+                setPhase('playing');
+                sceneRef.current?.setPhase('playing');
+              }
+            } else {
+              startNewGame(playerColor);
+            }
+          }}
           onTitle={handleReturnTitle}
         />
       )}
@@ -857,6 +1523,7 @@ export default function App() {
           capturedCount={playerCapturedCount}
           durationSec={matchDurationSec}
           difficulty={currentDifficulty}
+          gameMode={gameMode}
           onPlayAgain={() => startNewGame(playerColor)}
           onTitle={handleReturnTitle}
         />
