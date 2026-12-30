@@ -512,7 +512,7 @@ export default function App() {
 
       {/* TITLE SCREEN OVERLAY */}
       {phase === 'title' && (
-        <div className="pointer-events-none fixed inset-0 z-20 flex flex-col items-center justify-between py-4 sm:py-6 px-4">
+        <div className="pointer-events-none fixed inset-0 z-20 flex flex-col items-center justify-between px-4 hud-safe-top hud-safe-bottom">
           {/* Calm top emblem over dark horizon negative space */}
           <div className="flex flex-col items-center pt-1">
             <TitleLockup />
@@ -601,7 +601,7 @@ export default function App() {
 
       {/* PLAYING / PAUSED HUD (zero backdrop-filter over active WebGL canvas) */}
       {phase !== 'title' && (
-        <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-3 sm:p-4">
+        <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between px-3 sm:px-4 hud-safe-top hud-safe-bottom">
           {/* Top Perimeter Row */}
           <div className="flex items-start justify-between gap-2">
             {/* Top-Left Compact Turn & Material Cluster */}

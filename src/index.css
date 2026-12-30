@@ -25,6 +25,25 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Keep top/bottom HUD clear of Android/iOS status bars, punch-hole cameras, and gesture bars */
+.hud-safe-top {
+  padding-top: max(env(safe-area-inset-top, 0px), 16px);
+}
+
+.hud-safe-bottom {
+  padding-bottom: max(env(safe-area-inset-bottom, 0px), 16px);
+}
+
+@media (max-width: 639px) {
+  .hud-safe-top {
+    padding-top: max(calc(env(safe-area-inset-top, 0px) + 12px), 48px);
+  }
+
+  .hud-safe-bottom {
+    padding-bottom: max(calc(env(safe-area-inset-bottom, 0px) + 12px), 24px);
+  }
+}
+
 /* Custom tactile brass knob for the 5-level difficulty slider */
 .chess-range {
   -webkit-appearance: none;
